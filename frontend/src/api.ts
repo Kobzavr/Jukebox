@@ -284,6 +284,25 @@ export function adminDeleteCookies(): Promise<{ ok: boolean; cookies_present: bo
   return requestJson("/api/admin/maintenance/cookies", { method: "DELETE" });
 }
 
+export interface AgentKeyInfo {
+  enabled: boolean;
+  api_key: string | null;
+  mcp_url: string;
+  ws_url: string;
+}
+
+export function adminGetAgentKey(): Promise<AgentKeyInfo> {
+  return requestJson("/api/admin/agent-key");
+}
+
+export function adminRotateAgentKey(): Promise<AgentKeyInfo & { ok: boolean }> {
+  return requestJson("/api/admin/agent-key/rotate", { method: "POST" });
+}
+
+export function adminRevokeAgentKey(): Promise<{ ok: boolean; enabled: boolean; api_key: null }> {
+  return requestJson("/api/admin/agent-key", { method: "DELETE" });
+}
+
 export function createStateSocket(handlers: {
   onState: (state: AppState) => void;
   onProgress: (player: PlayerStatus) => void;

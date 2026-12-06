@@ -15,8 +15,9 @@ from . import auth
 from .audio import AudioManager
 from .bluetooth import BluetoothManager
 from .cache import AudioCache
-from .config import COOKIES_PATH, DATA_DIR, FRONTEND_DIST_DIR
+from .config import COOKIES_PATH, DATA_DIR, FRONTEND_DIST_DIR, SESSION_COOKIE_NAME
 from .db import init_db
+from .mcp_server import SERVER_INFO, handle_mcp_request
 from .player import MpvPlayer
 from .qr import build_wifi_qr_payload, get_lan_ip, make_qr_svg
 from .queue_service import QueueService
@@ -416,14 +417,158 @@ async def maintenance_delete_cookies():
     return {"ok": True, "cookies_present": False}
 
 
+# --- Home Agent / MCP API Key ---
+@app.get("/api/admin/agent-key", dependencies=[Depends(auth.require_admin)])
+async def admin_get_agent_key(request: Request):
+    key = await auth.get_agent_api_key()
+    lan_ip = get_lan_ip()
+    port = request.url.port or 8080
+    base_url = f"http://{lan_ip}:{port}"
+    return {
+        "enabled": bool(key),
+        "api_key": key,
+        "mcp_url": f"{base_url}/mcp",
+        "ws_url": f"ws://{lan_ip}:{port}/ws",
+    }
+
+
+@app.post("/api/admin/agent-key/rotate", dependencies=[Depends(auth.require_admin)])
+async def admin_rotate_agent_key(request: Request):
+    key = await auth.rotate_agent_api_key()
+    lan_ip = get_lan_ip()
+    port = request.url.port or 8080
+    base_url = f"http://{lan_ip}:{port}"
+    return {
+        "ok": True,
+        "enabled": True,
+        "api_key": key,
+        "mcp_url": f"{base_url}/mcp",
+        "ws_url": f"ws://{lan_ip}:{port}/ws",
+    }
+
+
+@app.delete("/api/admin/agent-key", dependencies=[Depends(auth.require_admin)])
+async def admin_revoke_agent_key():
+    await auth.revoke_agent_api_key()
+    return {"ok": True, "enabled": False, "api_key": None}
+
+
+# --- MCP (Model Context Protocol) Streamable HTTP Endpoint ---
+@app.get("/mcp")
+async def mcp_info():
+    return {
+        **SERVER_INFO,
+        "transport": "streamable-http",
+        "endpoint": "/mcp",
+        "auth": "Authorization: Bearer <AGENT_API_KEY>",
+    }
+
+
+@app.post("/mcp", dependencies=[Depends(auth.require_admin)])
+async def mcp_endpoint(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(
+            content=json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}),
+            media_type="application/json",
+            status_code=400,
+        )
+    if isinstance(body, list):
+        responses = []
+        for item in body:
+            res = await handle_mcp_request(item, queue_service)
+            if res is not None:
+                responses.append(res)
+        if not responses:
+            return Response(status_code=202)
+        return responses
+    res = await handle_mcp_request(body, queue_service)
+    if res is None:
+        return Response(status_code=202)
+    return res
+
+
+async def _handle_ws_command(msg: dict[str, Any]) -> dict[str, Any]:
+    action = str(msg.get("action") or "")
+    if action == "get_state":
+        return await queue_service.get_state(needs_setup=await auth.needs_setup())
+    if action == "skip":
+        await queue_service.skip()
+        return {"ok": True}
+    if action == "toggle_pause":
+        return {"ok": True, "paused": await queue_service.toggle_pause()}
+    if action == "set_pause":
+        paused = await queue_service.player.set_pause(bool(msg.get("paused", True)))
+        await queue_service.broadcast_state()
+        return {"ok": True, "paused": paused}
+    if action == "set_volume":
+        vol = await queue_service.set_volume(int(msg["volume"]))
+        return {"ok": True, "volume": vol}
+    if action == "add_track":
+        url = msg.get("url")
+        query = msg.get("query")
+        source = str(msg.get("source") or "ytmusic")
+        guest_name = str(msg.get("guest_name") or "AI DJ")
+        if url:
+            return await queue_service.add_track(url=str(url), device_id="agent_ws", guest_name=guest_name)
+        if query:
+            matches = await search_tracks(str(query), source=source, limit=1)
+            if not matches:
+                raise ValueError(f"No tracks found for query: {query}")
+            return await queue_service.add_track(track_meta=matches[0], device_id="agent_ws", guest_name=guest_name)
+        raise ValueError("Provide either 'url' or 'query'")
+    if action == "remove_item":
+        await queue_service.remove_item(int(msg["item_id"]))
+        return {"ok": True}
+    if action == "move_item":
+        await queue_service.move_item(int(msg["item_id"]), str(msg["direction"]))
+        return {"ok": True}
+    if action == "clear_queue":
+        await queue_service.clear_queue()
+        return {"ok": True}
+    raise ValueError(f"Unknown action: {action}")
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    cookie_token = websocket.cookies.get(SESSION_COOKIE_NAME)
+    api_key = auth.extract_api_key(websocket.headers, websocket.query_params.get("token"))
+    is_privileged = (await auth.verify_session_token(cookie_token)) or (
+        await auth.verify_agent_api_key(api_key)
+    )
+
     await ws_manager.connect(websocket)
     try:
         state = await queue_service.get_state(needs_setup=await auth.needs_setup())
         await websocket.send_json({"type": "state_update", "data": state})
         while True:
-            await websocket.receive_text()
+            raw = await websocket.receive_text()
+            if raw == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(msg, dict) or "action" not in msg:
+                continue
+            req_id = msg.get("id")
+            if not is_privileged:
+                await websocket.send_json(
+                    {"type": "command_result", "id": req_id, "ok": False, "error": "Unauthorized"}
+                )
+                continue
+            try:
+                result = await _handle_ws_command(msg)
+                await websocket.send_json(
+                    {"type": "command_result", "id": req_id, "ok": True, "data": result}
+                )
+            except Exception as exc:
+                detail = getattr(exc, "detail", str(exc))
+                await websocket.send_json(
+                    {"type": "command_result", "id": req_id, "ok": False, "error": detail}
+                )
     except WebSocketDisconnect:
         await ws_manager.disconnect(websocket)
     except Exception:
@@ -436,7 +581,13 @@ if (FRONTEND_DIST_DIR / "assets").is_dir():
 
 @app.get("/{full_path:path}")
 async def serve_spa(full_path: str):
-    if full_path.startswith("api/") or full_path == "api" or full_path == "ws":
+    if (
+        full_path.startswith("api/")
+        or full_path == "api"
+        or full_path == "ws"
+        or full_path == "mcp"
+        or full_path.startswith("mcp/")
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
     index_file = FRONTEND_DIST_DIR / "index.html"
     if index_file.is_file():

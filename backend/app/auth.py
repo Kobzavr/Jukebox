@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 import time
+from typing import Mapping
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
@@ -14,6 +15,7 @@ from .db import get_setting, set_setting
 _ph = PasswordHasher()
 ADMIN_HASH_KEY = "admin_password_hash"
 SESSION_SECRET_KEY = "session_secret"
+AGENT_API_KEY = "agent_api_key"
 
 
 async def _get_or_create_session_secret() -> str:
@@ -81,6 +83,43 @@ async def verify_session_token(token: str | None) -> bool:
     return hmac.compare_digest(parts[2], expected)
 
 
+# --- Home Agent / MCP API Key ---
+async def get_agent_api_key() -> str | None:
+    val = await get_setting(AGENT_API_KEY)
+    return val if val else None
+
+
+async def rotate_agent_api_key() -> str:
+    new_key = f"jbk_{secrets.token_hex(20)}"
+    await set_setting(AGENT_API_KEY, new_key)
+    return new_key
+
+
+async def revoke_agent_api_key() -> None:
+    await set_setting(AGENT_API_KEY, "")
+
+
+async def verify_agent_api_key(token: str | None) -> bool:
+    if not token:
+        return False
+    stored = await get_agent_api_key()
+    if not stored:
+        return False
+    return hmac.compare_digest(token.strip(), stored)
+
+
+def extract_api_key(headers: Mapping[str, str], query_token: str | None = None) -> str | None:
+    auth_header = headers.get("authorization") or headers.get("Authorization") or ""
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    x_key = headers.get("x-api-key") or headers.get("X-API-Key")
+    if x_key:
+        return x_key.strip()
+    if query_token:
+        return query_token.strip()
+    return None
+
+
 def set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -97,8 +136,11 @@ def clear_session_cookie(response: Response) -> None:
 
 
 async def is_admin_request(request: Request) -> bool:
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    return await verify_session_token(token)
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+    if await verify_session_token(cookie_token):
+        return True
+    api_key = extract_api_key(request.headers, request.query_params.get("token"))
+    return await verify_agent_api_key(api_key)
 
 
 async def require_admin(request: Request) -> None:
@@ -110,5 +152,5 @@ async def require_admin(request: Request) -> None:
     if not await is_admin_request(request):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Требуется авторизация администратора",
+            detail="Требуется авторизация администратора или API-ключ агента",
         )

@@ -4,9 +4,12 @@ import {
   ArrowLeft,
   ArrowUp,
   Bluetooth,
+  Bot,
   Check,
   Cookie,
+  Copy,
   Globe,
+  KeyRound,
   Lock,
   LogOut,
   Moon,
@@ -28,12 +31,15 @@ import {
   adminConnectBluetooth,
   adminDeleteCookies,
   adminDisconnectBluetooth,
+  adminGetAgentKey,
   adminGetSettings,
   adminListBluetooth,
   adminListSinks,
   adminMaintenanceStatus,
   adminMoveQueueItem,
   adminRemoveQueueItem,
+  adminRevokeAgentKey,
+  adminRotateAgentKey,
   adminScanBluetooth,
   adminSetSink,
   adminSetVolume,
@@ -42,6 +48,7 @@ import {
   adminUpdateSettings,
   adminUpdateYtdlp,
   adminUploadCookies,
+  AgentKeyInfo,
   fetchAuthMe,
   fetchQrData,
   formatDuration,
@@ -91,6 +98,8 @@ export function AdminPage({ lang, state, wsConnected, onNavigate }: AdminPagePro
   const [ytdlpVersion, setYtdlpVersion] = useState("");
   const [cookiesPresent, setCookiesPresent] = useState(false);
   const [updatingYtdlp, setUpdatingYtdlp] = useState(false);
+  const [agentKeyInfo, setAgentKeyInfo] = useState<AgentKeyInfo | null>(null);
+  const [agentKeyBusy, setAgentKeyBusy] = useState(false);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -140,10 +149,15 @@ export function AdminPage({ lang, state, wsConnected, onNavigate }: AdminPagePro
 
   const loadSettingsAndMaint = async () => {
     try {
-      const [s, m] = await Promise.all([adminGetSettings(), adminMaintenanceStatus()]);
+      const [s, m, ak] = await Promise.all([
+        adminGetSettings(),
+        adminMaintenanceStatus(),
+        adminGetAgentKey(),
+      ]);
       setSettings(s);
       setYtdlpVersion(m.ytdlp_version);
       setCookiesPresent(m.cookies_present);
+      setAgentKeyInfo(ak);
     } catch {
       // ignore
     }
@@ -1002,6 +1016,107 @@ export function AdminPage({ lang, state, wsConnected, onNavigate }: AdminPagePro
             >
               {savingSettings ? t.saving : t.saveSettings}
             </button>
+
+            {/* Home AI Agent / MCP API */}
+            <section className="rounded-3xl border border-white/10 bg-white/[0.04] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <Bot className="w-4 h-4 text-fuchsia-400 shrink-0" />
+                  <div>
+                    <h2 className="font-semibold text-white text-sm">{t.agentApiTitle}</h2>
+                    <p className="text-xs text-zinc-400">{t.agentApiDesc}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={agentKeyBusy}
+                    onClick={async () => {
+                      setAgentKeyBusy(true);
+                      try {
+                        const res = await adminRotateAgentKey();
+                        setAgentKeyInfo(res);
+                        flashNotice(t.agentKeyCreated);
+                      } finally {
+                        setAgentKeyBusy(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 border border-fuchsia-500/40 px-3 py-1.5 text-xs font-medium text-fuchsia-100 hover:bg-fuchsia-500 hover:text-white disabled:opacity-50 transition"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {agentKeyInfo?.enabled ? t.rotateKey : t.generateKey}
+                  </button>
+                  {agentKeyInfo?.enabled && (
+                    <button
+                      type="button"
+                      disabled={agentKeyBusy}
+                      onClick={async () => {
+                        setAgentKeyBusy(true);
+                        try {
+                          await adminRevokeAgentKey();
+                          setAgentKeyInfo((prev) =>
+                            prev ? { ...prev, enabled: false, api_key: null } : null
+                          );
+                          flashNotice(t.agentKeyRevoked);
+                        } finally {
+                          setAgentKeyBusy(false);
+                        }
+                      }}
+                      className="rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-xs text-rose-200 hover:bg-rose-500/25"
+                    >
+                      {t.revokeKey}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {agentKeyInfo?.enabled && agentKeyInfo.api_key ? (
+                <div className="space-y-2.5 rounded-2xl border border-white/10 bg-zinc-900/70 p-3.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">API Key:</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <code className="text-emerald-300 truncate">{agentKeyInfo.api_key}</code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(agentKeyInfo.api_key || "");
+                          flashNotice(t.copied);
+                        }}
+                        className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:bg-white/10"
+                        title={t.copy}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">MCP URL:</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <code className="text-zinc-200 truncate">{agentKeyInfo.mcp_url}</code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(agentKeyInfo.mcp_url);
+                          flashNotice(t.copied);
+                        }}
+                        className="shrink-0 rounded-lg border border-white/10 bg-white/5 p-1.5 text-zinc-300 hover:bg-white/10"
+                        title={t.copy}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-400">WebSocket:</span>
+                    <code className="text-zinc-300 truncate">
+                      {agentKeyInfo.ws_url}?token=&lt;API_KEY&gt;
+                    </code>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-zinc-500">{t.agentKeyDisabled}</div>
+              )}
+            </section>
 
             {/* Maintenance */}
             <section className="rounded-3xl border border-white/10 bg-white/[0.04] p-5 space-y-4">

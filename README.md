@@ -115,6 +115,17 @@ systemctl --user status jukebox
    - **QR / TV tab**: Share the QR code with your guests or open `/display` on a TV/projector.
 4. Guests open `http://<YOUR_HOST_IP>:8080/` (via QR code) and start queuing music.
 
+## Home AI Agent Integration (MCP, REST API & WebSocket)
+
+Jukebox can be controlled by a home AI agent (such as Hermes, Claude, Antigravity, or any MCP client) with administrator-level DJ permissions:
+
+1. Generate an API key in **Admin -> Settings -> Home AI Agent**.
+2. Give your agent [`SKILL.md`](SKILL.md) and set `JUKEBOX_URL` and `JUKEBOX_API_KEY`.
+3. Connect via:
+   - **MCP (Streamable HTTP)**: `POST http://<YOUR_HOST_IP>:8080/mcp` with `Authorization: Bearer <API_KEY>` (or use `scripts/jukebox_mcp_stdio.py` for stdio-only MCP clients).
+   - **REST API**: Any `/api/admin/*` endpoint accepts `Authorization: Bearer <API_KEY>`.
+   - **WebSocket**: `ws://<YOUR_HOST_IP>:8080/ws?token=<API_KEY>` for real-time state updates and JSON control actions.
+
 ## Tips for Raspberry Pi 3B+
 
 - Prefer **Ethernet** or **5 GHz Wi-Fi** instead of 2.4 GHz Wi-Fi, since the RPi 3B+ shares one radio antenna between 2.4 GHz Wi-Fi and Bluetooth.

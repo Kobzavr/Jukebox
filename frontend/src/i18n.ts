@@ -182,6 +182,18 @@ const ru = {
   cookiesUploaded: "Файл cookies.txt загружен",
   cookiesUploadError: "Ошибка загрузки cookies",
   cookiesDeleted: "cookies.txt удалён",
+
+  // Agent / MCP API
+  agentApiTitle: "Домашний AI-агент (MCP / API / WebSocket)",
+  agentApiDesc: "Позволяет агенту (Hermes, Claude и др.) управлять очередью, искать и пропускать треки",
+  generateKey: "Создать ключ",
+  rotateKey: "Обновить ключ",
+  revokeKey: "Отозвать",
+  copy: "Копировать",
+  copied: "Скопировано!",
+  agentKeyCreated: "API-ключ агента создан",
+  agentKeyRevoked: "API-ключ агента отозван",
+  agentKeyDisabled: "Доступ агента отключён. Нажмите «Создать ключ», чтобы включить MCP/API.",
 };
 
 const en: typeof ru = {
@@ -366,6 +378,18 @@ const en: typeof ru = {
   cookiesUploaded: "cookies.txt uploaded",
   cookiesUploadError: "Failed to upload cookies",
   cookiesDeleted: "cookies.txt removed",
+
+  // Agent / MCP API
+  agentApiTitle: "Home AI Agent (MCP / API / WebSocket)",
+  agentApiDesc: "Lets a home agent (Hermes, Claude, etc.) search, queue, skip, and manage playback",
+  generateKey: "Generate Key",
+  rotateKey: "Rotate Key",
+  revokeKey: "Revoke",
+  copy: "Copy",
+  copied: "Copied!",
+  agentKeyCreated: "Agent API key created",
+  agentKeyRevoked: "Agent API key revoked",
+  agentKeyDisabled: "Agent access is disabled. Click Generate Key to enable MCP/API.",
 };
 
 export const STRINGS = { ru, en } as const;
