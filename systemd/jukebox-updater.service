@@ -1,0 +1,7 @@
+[Unit]
+Description=Jukebox Auto-Updater from GitHub Releases
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/admin/jukebox/scripts/auto-update.sh

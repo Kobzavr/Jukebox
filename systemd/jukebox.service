@@ -1,0 +1,16 @@
+[Unit]
+Description=Jukebox Party Music Server
+After=network-online.target pipewire.service wireplumber.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/admin/jukebox/backend
+Environment=JUKEBOX_DATA_DIR=/home/admin/jukebox/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/admin/jukebox/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Jukebox GitHub Releases every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=jukebox-updater.service
+
+[Install]
+WantedBy=timers.target
