@@ -31,6 +31,8 @@ Guests scan a QR code on your local network, search for songs across **YouTube M
 
 ## Installation
 
+*Deploying with an AI coding agent?* Point your agent to [`AGENTS.md`](AGENTS.md) for a step-by-step automated setup and verification playbook.
+
 ### 1. Install system packages (Debian / Ubuntu / Raspberry Pi OS)
 
 ```bash
